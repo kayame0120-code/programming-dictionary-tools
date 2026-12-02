@@ -1,5 +1,6 @@
 // 使い方: node check-feature.js <システムのフォルダ> <dictのフォルダ（束を足した物）> <アプリのフォルダ> feature.json [束を足す前のdictのフォルダ]
 // feature.json = { "vals": {アプリの値}, "ovr": {（省ける）名前の決まり方で決まる値の代わりに入れる値}, "files": [本人が手を入れたファイル], "texts": [ { "text": "貼る例え話の文", "app": "（省ける）その機能まで作った時点のアプリのフォルダ" } ] }
+// check-feat-tr.txt の行：「コード → 訳」・「［項目］項目の訳」・「［部品］部品のコード → 部品の意味」（地図のコードを翻訳に貼り直した時の画面と同じ物）
 const http=require('http'),fs=require('fs'),path=require('path');
 const OUTS=['check-feat.txt','check-feat-tr.txt','check-feat-diff.txt','check-feat-broken.txt','check-feat-result.json'];
 OUTS.forEach(f=>{if(fs.existsSync(f))fs.unlinkSync(f)});
@@ -51,9 +52,21 @@ async function run(dictDir){
   ans=JSON.parse(JSON.stringify(vals||{}));ovr={};Object.entries(ov||{}).forEach(([k,v])=>{ans[k]=v;ovr[k]=1});saveVals();setTab('feat');inp.value=text;picked=null;runFeat(text);
   const back=v=>{try{const m=detectCode(v);if(m.startsWith('f:'))return forwardFile(F(m.slice(2)),v).unknown;if(m==='method')return forwardMethod(v).unknown;if(m==='line')return forwardLines(v).unknown;return []}catch(e){return ['止まった：'+e.message]}};
   // 地図のコードを翻訳に貼り直した時に出る訳の文（コード → 訳）
+  // 項目の訳（［項目］）と部品の意味（［部品］）も、翻訳の画面（js/app.js の fieldTr・linesView・trHtml・lineView）と同じ決まりで拾う
   const trOf=v=>{try{const m=detectCode(v);const s=x=>(x.code||'')+' → '+(x.tr||'');const ok=x=>!x.miss&&!x.tool;const trs=[];
-    if(m.startsWith('f:')){const f=F(m.slice(2));const r=forwardFile(f,v);renderFile(f,r.vals,r.secs,trs);return trs.filter(ok).map(s)}
-    if(m==='line'||m==='method'){const r=forwardLines(v);renderSec(r.nodes,'',trs,0);return trs.filter(ok).map(s)}
+    const P=p=>`［部品］${p.code} → ${p.meaning}`;
+    const uniq=a=>a.filter((p,i)=>a.findIndex(q=>q.id===p.id&&q.code===p.code)===i);
+    const ptsOf=(x,lang)=>{if(x.els||!x.tag)return [];const sh=x.orig||x.code;
+     return x.tag.lang&&x.tag.lang!==lang?uniq([...partsOf(sh,x.tag.lang,'file'),...partsOf(sh,lang,'file')]):partsOf(sh,lang,'file')};
+    const strip=h=>{const d=document.createElement('div');d.innerHTML=h;d.querySelectorAll('.alt').forEach(a=>a.before(' ⏎ '));return [...d.querySelectorAll('li')].map(l=>l.textContent.trim())};
+    if(m.startsWith('f:')){const f=F(m.slice(2));const r=forwardFile(f,v);renderFile(f,r.vals,r.secs,trs);
+     let fields=[];if(!f.lines_only)fields=strip('<ul>'+fieldTr(f,r.vals,r.fieldVia)+'</ul>');
+     else{const d=document.createElement('div');d.innerHTML=linesView(f,r);const ul=d.querySelector('ul.trl.ft');fields=ul?strip(ul.outerHTML):[]}
+     return [...fields.map(x=>'［項目］'+x),...trs.filter(ok).flatMap(x=>[s(x),...ptsOf(x,f.lang).map(P)])]}
+    if(m==='line'||m==='method'){const r=forwardLines(v);renderSec(r.nodes,'',trs,0);const rows=trs.filter(ok);
+     if(m==='method')return rows.map(s);
+     const tail=uniq(rows.filter(x=>x.depth===0).flatMap(x=>partsOf(x.orig||x.code,r.lang,'line')));
+     return [...rows.flatMap(x=>[s(x),...(x.depth>0?ptsOf(x,r.lang).map(P):[])]),...tail.map(P)]}
     return []}catch(e){return []}};
   const steps=[...out.querySelectorAll('.vstep')].map(v=>({title:(v.querySelector('.sh')||{}).textContent||'',
    // 1つの作業にコードの塊が2つ以上ある時（CSS の作業が CSS を2本出す・use の行と本体など）は、塊ごとに分けて全部照らす
@@ -80,7 +93,7 @@ async function run(dictDir){
   [['値なし',r0.prose],['値あり',r.prose]].forEach(([v,ps])=>ps.forEach(([k,p])=>BROKEN.forEach(([名,re])=>{const l=`${名}｜${v}｜${k}｜${p}`;if(hitRe(re,p)&&!broken.includes(l)){if(NOTB.has(l)){if(!known.includes(l))known.push(l)}else broken.push(l)}})));
   let trTxt='';
   for(const st of r.steps)for(const w of st.works){if(!w.trs.length||/sanitize/.test(w.path))continue;trTxt+=`\n######## ${st.title}／${w.path||w.kind}\n`+w.trs.join('\n')+'\n';
-   w.trs.forEach(x=>{const t=x.split(' → ').slice(1).join(' → ');BROKEN.forEach(([名,re])=>{const l=`${名}｜値あり｜地図のコードの訳｜${x.replace(/\n/g,' ⏎ ')}`;if(hitRe(re,t)&&!broken.includes(l)){if(NOTB.has(l)){if(!known.includes(l))known.push(l)}else broken.push(l)}})})}
+   w.trs.forEach(x=>{const t=x.startsWith('［項目］')?(y=>y.includes(' → ')?y.slice(y.indexOf(' → ')+3):y)(x.slice(4)):x.split(' → ').slice(1).join(' → ');BROKEN.forEach(([名,re])=>{const l=`${名}｜値あり｜地図のコードの訳｜${x.replace(/\n/g,' ⏎ ')}`;if(hitRe(re,t)&&!broken.includes(l)){if(NOTB.has(l)){if(!known.includes(l))known.push(l)}else broken.push(l)}})})}
   allTr+=`\n\n################ ${t.text}\n`+trTxt;
   const noLook=[...r.text.matchAll(/CSS に入れていません：(.+)/g)].map(m=>m[1]);
   const files=[];
